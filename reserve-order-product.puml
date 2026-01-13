@@ -1,0 +1,37 @@
+@startuml "Reserve Product Order - Updated for High Concurrency"
+
+skin rose
+autonumber
+
+actor User as USER
+participant "Mobile/Web" as MA
+
+box "Digital Banking System"
+    participant "Gateway" as ES
+    participant "Order Service" as ORDER
+    participant "Payment Service" as PAYMENT
+    participant "Redis" as REDIS
+end box
+
+==Customer order product==
+USER -> MA: Click order product
+MA -> ES: POST order-service/client-api/v1/orders
+ES -> ORDER: Forward request
+
+ORDER -> REDIS: Acquire distributed lock + check stock / Lua script
+REDIS --> ORDER: Result (stock available?)
+alt Stock available
+    ORDER -> REDIS: Decrement stock + hold order + generate fencingToken
+    REDIS --> ORDER: fencingToken (internal)
+    ORDER -> REDIS: Release lock
+    REDIS --> ORDER: ACK
+else Stock unavailable
+    ORDER -> REDIS: Release lock
+    REDIS --> ORDER: Failed response
+    ORDER --> ES: Out of stock
+end alt
+
+ES --> MA: Response
+MA --> USER: Response
+
+@enduml

@@ -1,0 +1,30 @@
+@startuml "Register sms account"
+
+skin rose
+autonumber
+
+actor User as USER
+participant "Mobile/Web" as MA
+box "Digital Banking Service"
+    participant "Gateway" as ES
+    participant "Product Service" as PRODUCT
+    participant "Redis" as REDIS
+    participant "Database Product" as DB1
+end box
+
+==Customer view product==
+USER -> MA: View product detail
+MA -> ES: GET product-service/client-api/v1/products/{id}
+ES -> PRODUCT: <<Forward>>
+PRODUCT -> REDIS: Get product info in cache
+REDIS --> PRODUCT: <<Response: Product info>>
+alt Product info not exist in cache
+    PRODUCT -> DB1: Get product info in database
+    DB1 --> PRODUCT: ACK
+    PRODUCT -> REDIS: Write product info to cache
+    REDIS --> PRODUCT: ACK
+end alt
+PRODUCT --> ES: <<Result>>
+ES --> MA: <<Result>>
+MA --> USER: <<Response>>
+@enduml

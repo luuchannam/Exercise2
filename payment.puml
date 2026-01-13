@@ -1,0 +1,64 @@
+@startuml "Purchase Product - Async Response"
+
+skin rose
+autonumber
+
+actor User as USER
+participant "Mobile/Web" as MA
+
+box "Digital Banking System"
+    participant "Gateway" as ES
+    participant "Payment Service" as PAYMENT
+    participant "Order Service" as ORDER
+    participant "Redis" as REDIS
+    participant "Kafka" as KAFKA
+    participant "Database Order" as DB2
+    participant "Database Payment" as DB3
+    participant "Payment Gateway" as PAYMENT_GATEWAY
+end box
+
+USER -> MA: Click purchase
+MA -> ES: POST payment-service/client-api/v1/purchase
+ES -> PAYMENT: Forward request
+
+PAYMENT -> REDIS: Acquire fencing token + check stock
+REDIS --> PAYMENT: fencing token ok
+
+alt Stock available
+    PAYMENT --> ES: <<Response: Transaction accepted>>
+    ES --> MA: Forward response
+    MA --> USER: Show "Transaction accepted"
+
+    note right: **ASYNC processing starts after FE is notified**
+
+    PAYMENT -> KAFKA: Push Payment Pending Event
+    KAFKA --> ORDER: Consume Payment Pending Event
+    alt Batch processing Flush batch to DB when batch_size=200 OR time_out=100ms
+        ORDER -> DB2: Update Order by batch with status (PAYMENT_PENDING)
+        DB2 --> ORDER: ACK
+    end alt
+    KAFKA --> PAYMENT: Consume Payment Pending Event
+    alt Batch processing Flush batch to DB when batch_size=200 OR time_out=100ms
+    PAYMENT -> DB3: Update Payment by batch with status (PENDING)
+    DB3 --> PAYMENT: ACK
+    PAYMENT -> PAYMENT: Validate payment request
+    PAYMENT -> PAYMENT_GATEWAY: Call Payment API individually
+    PAYMENT_GATEWAY --> PAYMENT: Response
+    note right: Buffer Payment results
+    PAYMENT -> DB3: Batch update Payment with status (SUCCESS / FAILED)
+    DB3 --> PAYMENT: ACK
+    PAYMENT -> KAFKA: Push Payment Success/Failed Event
+    end alt
+    KAFKA --> ORDER: Consume Payment Success/Failed Event
+    ORDER -> REDIS: Convert HOLD -> SOLD / Remove HOLD
+    REDIS --> ORDER: ACK
+    alt Batch processing Flush batch to DB when batch_size=200 OR time_out=100ms
+    ORDER -> DB2: Update Order by batch with Status (PAYMENT_SUCCESS / PAYMENT_FAILED)
+    DB2 --> ORDER: ACK
+    end alt
+else Stock unavailable
+    PAYMENT --> ES: <<Response: Out of stock>>
+    ES --> MA: Forward
+end alt
+
+@enduml
